@@ -135,7 +135,11 @@ export function NoteWorkspace({
   // The live sync-token is fetched from the server's `POST /sync-token` (M3b) instead of a static
   // build-time `VITE_SYNC_TOKEN`; null until it resolves, then the connect effect re-runs with it.
   const syncUrl = import.meta.env.VITE_SYNC_URL
-  const { token: syncToken } = useSyncToken(syncUrl)
+  // Forward the signed-in bearer so the server's POST /sync-token can verify it and mint a
+  // workspace-scoped token for the member; null in local/open mode → an undefined bearer, so the
+  // join stays token-less (dev:local). The server decides which workspace's token to mint.
+  const syncAuthHeader = auth?.authHeader() ?? undefined
+  const { token: syncToken } = useSyncToken(syncUrl, syncAuthHeader)
   const ws = useVaultWorkspace({
     ...(vault !== undefined ? { vault } : {}),
     ...(index !== undefined ? { index } : {}),
