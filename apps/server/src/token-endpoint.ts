@@ -135,3 +135,55 @@ export async function handleTokenRequest(
     expiresInSeconds: options.ttlSeconds ?? 3600,
   })
 }
+
+/**
+ * Answer `POST /sync-token` when NO issuer is wired — the open / zero-config local-dev default
+ * (`SPHEREWIKI_SYNC_SECRET` unset, so `createSyncServer` ran with no `tokenIssuer`). With no secret
+ * the server cannot mint a token, so it answers `503 unconfigured` (and a `204` for the browser's
+ * CORS preflight) instead of falling through to Hocuspocus's default "Welcome" reply. The client's
+ * `fetchSyncToken` reads the 503 and proceeds token-less — exactly the `dev:local` behavior, but
+ * WITHOUT a spurious parse error (a default "Welcome to Hocuspocus!" body is not JSON). Returns true
+ * when the request was for the endpoint path and a response was written; any other path returns false
+ * so the caller falls through to the default handler (the health check stays as-is).
+ */
+export async function handleUnconfiguredTokenRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  allowOrigin = "*",
+): Promise<boolean> {
+  const path = (req.url ?? "").split("?")[0]
+  if (path !== TOKEN_PATH) return false
+
+  const cors: Record<string, string> = {
+    "access-control-allow-origin": allowOrigin,
+  }
+
+  // Mirror the configured endpoint's CORS preflight so a browser client pointed at an OPEN server can
+  // still reach `/sync-token`; the POST itself just refuses — no secret means no token to mint.
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      ...cors,
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-max-age": "86400",
+    })
+    res.end()
+    return true
+  }
+  if (req.method !== "POST") {
+    res.setHeader("allow", "POST, OPTIONS")
+    res.writeHead(405, { ...cors, "content-type": "application/json" })
+    res.end(JSON.stringify({ error: "method not allowed" }))
+    return true
+  }
+
+  // Drain the body so the socket is reused cleanly, then refuse: no secret configured → no token.
+  await new Promise<void>((resolve) => {
+    req.on("data", () => {})
+    req.on("end", () => resolve())
+    req.on("error", () => resolve())
+  })
+  res.writeHead(503, { ...cors, "content-type": "application/json" })
+  res.end(JSON.stringify({ error: "sync-token issuance unconfigured" }))
+  return true
+}

@@ -5,6 +5,19 @@ import type { SessionVerifier } from "./token-endpoint"
 
 const SECRET = "endpoint-test-secret"
 
+// An UNCONFIGURED server — no `tokenIssuer` (open / zero-config dev, `SPHEREWIKI_SYNC_SECRET` unset).
+// It can't mint a token, so `POST /sync-token` answers `503 unconfigured` instead of falling through
+// to Hocuspocus's default "Welcome" reply, and a `204` answers the browser's CORS preflight.
+async function withUnconfiguredServer(run: (base: string) => Promise<void>): Promise<void> {
+  const server = createSyncServer({ port: 0 })
+  await server.listen()
+  try {
+    await run(`http://127.0.0.1:${server.address.port}`)
+  } finally {
+    await server.destroy()
+  }
+}
+
 // A fake control-plane identity: bearer "alice" is an authenticated member of ws1 only.
 const alice: Session = {
   account: { id: "user_alice", email: "alice@example.com" },
@@ -115,6 +128,38 @@ describe("sync-token endpoint (P3b)", () => {
 
   it("leaves other routes untouched (the health check stays 200)", async () => {
     await withServer(async (base) => {
+      const res = await fetch(`${base}/`)
+      expect(res.status).toBe(200)
+    })
+  })
+})
+
+describe("sync-token endpoint, UNCONFIGURED (open / zero-config dev, no tokenIssuer)", () => {
+  it("answers POST /sync-token with 503 unconfigured (the client's token-less signal)", async () => {
+    await withUnconfiguredServer(async (base) => {
+      const res = await fetch(`${base}/sync-token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ workspaceId: "ws1" }),
+      })
+      expect(res.status).toBe(503)
+      // A JSON body so the client's `res.json()` doesn't choke (unlike the default "Welcome").
+      const json = (await res.json()) as Record<string, unknown>
+      expect(json).toHaveProperty("error")
+    })
+  })
+
+  it("answers a CORS preflight on /sync-token with 204 even when unconfigured", async () => {
+    await withUnconfiguredServer(async (base) => {
+      const res = await fetch(`${base}/sync-token`, { method: "OPTIONS" })
+      expect(res.status).toBe(204)
+      expect(res.headers.get("access-control-allow-origin")).toBe("*")
+      expect(res.headers.get("access-control-allow-methods")).toMatch(/POST/)
+    })
+  })
+
+  it("leaves non-endpoint routes untouched (the health check stays 200)", async () => {
+    await withUnconfiguredServer(async (base) => {
       const res = await fetch(`${base}/`)
       expect(res.status).toBe(200)
     })

@@ -34,13 +34,23 @@ describe("useSyncToken (the client-side sync-token seam, M3b P3b)", () => {
     expect(calls[0]?.init?.headers?.Authorization).toBe("Bearer jwt")
   })
 
-  it("clears the token and surfaces the failure when the endpoint errors", async () => {
-    const fetchImpl: FetchImpl = async () => json(null, 503)
+  it("stays idle with a null token on a 503 unconfigured answer (the open / zero-config path — no error)", async () => {
+    const fetchImpl: FetchImpl = async () =>
+      json({ error: "sync-token issuance unconfigured" }, 503)
+    const { result } = renderHook(() =>
+      useSyncToken("https://sync/sync-token", undefined, fetchImpl),
+    )
+    await waitFor(() => expect(result.current.status).toBe("idle"))
+    expect(result.current).toEqual({ token: null, status: "idle", error: null })
+  })
+
+  it("clears the token and surfaces the failure when the endpoint errors (a 401, not a 503)", async () => {
+    const fetchImpl: FetchImpl = async () => json({ error: "unauthenticated" }, 401)
     const { result } = renderHook(() =>
       useSyncToken("https://sync/sync-token", undefined, fetchImpl),
     )
     await waitFor(() => expect(result.current.status).toBe("error"))
     expect(result.current.token).toBeNull()
-    expect(result.current.error).toMatch(/HTTP 503/)
+    expect(result.current.error).toMatch(/HTTP 401/)
   })
 })

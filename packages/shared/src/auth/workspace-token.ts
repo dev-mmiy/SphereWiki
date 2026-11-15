@@ -184,19 +184,23 @@ export interface SyncTokenFetchOptions {
 
 /**
  * The sync-token fetcher — calls the server's `POST /sync-token` HTTP endpoint and returns
- * the minted `SyncToken`. Mirrors `ConnectNote`/`ConnectRegistry` (a transport seam swappable for a
- * fake in tests). The fetch implementation is injectable (2nd arg); the default reads Web `fetch`
- * off `globalThis` (present in Node 20+ and browsers).
+ * the minted `SyncToken` (or `null` when the server answers `503 unconfigured`, the open /
+ * zero-config dev path where it can't mint a token). Mirrors `ConnectNote`/`ConnectRegistry`
+ * (a transport seam swappable for a fake in tests). The fetch implementation is injectable
+ * (2nd arg); the default reads Web `fetch` off `globalThis` (present in Node 20+ and browsers).
  */
 export type SyncTokenSource = (
   options: SyncTokenFetchOptions,
   fetchImpl?: FetchImpl,
-) => Promise<SyncToken>
+) => Promise<SyncToken | null>
 
 /**
  * The default token source: POSTs to `options.url` with an optional `Authorization` header and
- * parses the JSON `{ token }` response. Throws on non-OK or malformed responses so callers can
- * signal "no token minted" by clearing their auth state.
+ * parses the JSON `{ token }` response. A `503 unconfigured` answer means the server runs open
+ * (no secret wired) and can't mint a token — a no-op, NOT a failure, so it resolves `null`
+ * (the caller then proceeds token-less, matching the open `dev:local` path) instead of throwing.
+ * Any other non-OK or malformed response throws so callers can signal "no token minted" by
+ * clearing their auth state.
  */
 export const fetchSyncToken: SyncTokenSource = async (options, fetchImpl = runtime.fetch) => {
   const res = await fetchImpl(options.url, {
@@ -207,6 +211,10 @@ export const fetchSyncToken: SyncTokenSource = async (options, fetchImpl = runti
     },
   })
   if (!res.ok) {
+    // 503 = "issuance unconfigured" (the server runs open / zero-config): it can't mint a token,
+    // so the client proceeds token-less — a no-op, not a failure. Any other non-OK is a genuine
+    // error (bad credential 401, non-member 403, malformed 400, verifier error 502, …).
+    if (res.status === 503) return null
     throw new Error(`sync-token fetch failed: HTTP ${res.status}`)
   }
   const body: unknown = await res.json()

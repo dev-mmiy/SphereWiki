@@ -18,10 +18,11 @@ export interface UseSyncTokenResult {
  *
  * The bearer (when signed in) is forwarded verbatim to the endpoint; the SERVER decides which
  * workspace's token to mint by verifying that bearer into a `Session` — the client never picks.
- * The token is null while no URL is set, while loading, or when the fetch fails (the local /
- * open-sync path is unaffected: an open RoomAuthorizer lets a join through without one, matching
- * `dev:local`). `fetchImpl` is injectable (omit it for the platform `fetch` via `fetchSyncToken`)
- * so the hook's wire behavior is testable without a real socket.
+ * The token is null while no URL is set, while loading, when the fetch fails, AND when the server
+ * answers `503 unconfigured` (the open / zero-config `dev:local` path — the server can't mint a
+ * token, so we proceed token-less, with `status "idle"` and NO error). `fetchImpl` is injectable
+ * (omit it for the platform `fetch` via `fetchSyncToken`) so the hook's wire behavior is testable
+ * without a real socket.
  */
 export const useSyncToken = (
   syncUrl?: string,
@@ -45,6 +46,14 @@ export const useSyncToken = (
     void fetchSyncToken({ url: syncUrl, authHeader }, fetchImpl).then(
       (tok) => {
         if (cancelled) return
+        if (tok === null) {
+          // 503 "unconfigured" — the server runs open (zero-config dev): it can't mint a token,
+          // so we proceed token-less. No error: this is the expected open path, not a failure.
+          setToken(null)
+          setStatus("idle")
+          setError(null)
+          return
+        }
         setToken(tok)
         setStatus("ready")
       },

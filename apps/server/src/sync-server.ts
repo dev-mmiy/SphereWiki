@@ -5,7 +5,11 @@ import {
   verifyWorkspaceToken,
 } from "@spherewiki/shared"
 import * as Y from "yjs"
-import { handleTokenRequest, type TokenIssuerOptions } from "./token-endpoint"
+import {
+  handleTokenRequest,
+  handleUnconfiguredTokenRequest,
+  type TokenIssuerOptions,
+} from "./token-endpoint"
 
 /**
  * Gates a client's join of a room. Returns true to admit, false to reject. The real impl
@@ -92,23 +96,28 @@ export function createSyncServer(options: SyncServerOptions = {}): Server {
           },
         }
       : {}),
-    ...(tokenIssuer !== undefined
-      ? {
-          onRequest: async ({
-            request,
-            response,
-          }: {
-            request: Parameters<typeof handleTokenRequest>[0]
-            response: Parameters<typeof handleTokenRequest>[1]
-          }) => {
-            const handled = await handleTokenRequest(request, response, tokenIssuer)
-            // Hocuspocus writes its default response unless the hook chain rejects; rejecting
-            // with a FALSY value stops it silently (its handler rethrows only truthy errors).
-            // So: handled → we already responded, suppress the default; else fall through.
-            if (handled) throw null
-          },
-        }
-      : {}),
+    // Always wire the HTTP handler. A configured server mints tokens via `POST /sync-token`; an
+    // UNCONFIGURED one (open / zero-config dev, or a half-configured secret-without-WorkOS deploy)
+    // can't mint, so it answers `503 unconfigured` instead of falling through to Hocuspocus's default
+    // "Welcome to Hocuspocus!" reply — which the client's `fetchSyncToken` would try to parse as JSON
+    // and choke on. The 503 is the client's "unconfigured = proceed token-less" signal: exactly the
+    // dev:local behavior, minus the spurious parse error.
+    onRequest: async ({
+      request,
+      response,
+    }: {
+      request: Parameters<typeof handleTokenRequest>[0]
+      response: Parameters<typeof handleTokenRequest>[1]
+    }) => {
+      const handled =
+        tokenIssuer !== undefined
+          ? await handleTokenRequest(request, response, tokenIssuer)
+          : await handleUnconfiguredTokenRequest(request, response)
+      // Hocuspocus writes its default response unless the hook chain rejects; rejecting
+      // with a FALSY value stops it silently (its handler rethrows only truthy errors).
+      // So: handled → we already responded, suppress the default; else fall through.
+      if (handled) throw null
+    },
     onLoadDocument: async ({ documentName, document }) => {
       const saved = persistence.load(documentName)
       if (saved) {
