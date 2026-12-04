@@ -33,7 +33,7 @@ import { MetricsPanel } from "./metrics-panel"
 import { NoteEditor } from "./NoteEditor"
 import { NoteList } from "./note-list"
 import { freshNoteTitle } from "./note-title"
-import { ProjectSwitcher } from "./project-switcher"
+import { ProjectTree } from "./project-tree"
 import { QuickSwitcher } from "./quick-switcher"
 import { SearchPanel } from "./search-panel"
 import { ShortcutHelp } from "./shortcut-help"
@@ -360,6 +360,60 @@ export function NoteWorkspace({
       .catch(() => setAiStatus("AI: apply failed"))
   }
 
+  // The active project's notes view — slotted into the project tree's active node when a project
+  // registry is provided (desktop), or rendered standalone (web single-vault, no registry). Built
+  // once so it is not duplicated across the two layouts.
+  const noteListView = (
+    <NoteList
+      notes={ws.notes}
+      activeId={ws.activeId}
+      canCreate={canWrite}
+      canEdit={canWrite}
+      deleted={ws.deleted}
+      onSelect={(id) => {
+        clearDiff()
+        setAiStatus(null)
+        ws.select(id) // clears the folder context via the activeId effect above
+      }}
+      // "New note" — a document UNDER the current selection (inside the selected folder, or under the
+      // active note as a child, else at root).
+      onCreate={() => {
+        clearDiff()
+        setAiStatus(null)
+        ws.create(freshTitle(), contextFolder)
+      }}
+      onDelete={(id) => {
+        clearDiff()
+        setAiStatus(null)
+        ws.remove(id)
+      }}
+      onRename={(id, title) => {
+        clearDiff()
+        setAiStatus(null)
+        ws.rename(id, title)
+      }}
+      {...(ws.canMove
+        ? {
+            folders: emptyFolders,
+            selectedFolder,
+            onSelectFolder: (path: string) => {
+              clearDiff()
+              setSelectedFolder(path)
+            },
+            onMove: (id: NoteId, folder: string) => {
+              ws.move(id, folder)
+            },
+            // "New folder" — an empty 📁 container UNDER the current selection.
+            onCreateFolder: createFolderInContext,
+            onRenameFolder: renameFolder,
+            onMoveFolder: moveFolderTo,
+            onDeleteFolder: deleteFolder,
+          }
+        : {})}
+      onRestore={(id) => ws.restore(id)}
+    />
+  )
+
   return (
     <div className="app">
       <header className="topbar">
@@ -395,19 +449,6 @@ export function NoteWorkspace({
       <div className="panes" data-sidebar={sidebarOpen} data-rail={railOpen}>
         {sidebarOpen && (
           <aside className="sidebar">
-            {projects !== undefined &&
-              activeProjectId !== undefined &&
-              onSwitchProject &&
-              onCreateProject && (
-                <ProjectSwitcher
-                  projects={projects}
-                  activeId={activeProjectId}
-                  onSwitch={onSwitchProject}
-                  onCreate={onCreateProject}
-                  noteCount={ws.notes.length}
-                  {...(onUpdateProject ? { onUpdate: onUpdateProject } : {})}
-                />
-              )}
             <SearchPanel
               search={ws.search}
               onNavigate={(id) => {
@@ -416,54 +457,24 @@ export function NoteWorkspace({
                 ws.select(asNoteId(id))
               }}
             />
-            <NoteList
-              notes={ws.notes}
-              activeId={ws.activeId}
-              canCreate={canWrite}
-              canEdit={canWrite}
-              deleted={ws.deleted}
-              onSelect={(id) => {
-                clearDiff()
-                setAiStatus(null)
-                ws.select(id) // clears the folder context via the activeId effect above
-              }}
-              // "New note" — a document UNDER the current selection (inside the selected folder, or
-              // under the active note as a child, else at root).
-              onCreate={() => {
-                clearDiff()
-                setAiStatus(null)
-                ws.create(freshTitle(), contextFolder)
-              }}
-              onDelete={(id) => {
-                clearDiff()
-                setAiStatus(null)
-                ws.remove(id)
-              }}
-              onRename={(id, title) => {
-                clearDiff()
-                setAiStatus(null)
-                ws.rename(id, title)
-              }}
-              {...(ws.canMove
-                ? {
-                    folders: emptyFolders,
-                    selectedFolder,
-                    onSelectFolder: (path: string) => {
-                      clearDiff()
-                      setSelectedFolder(path)
-                    },
-                    onMove: (id: NoteId, folder: string) => {
-                      ws.move(id, folder)
-                    },
-                    // "New folder" — an empty 📁 container UNDER the current selection.
-                    onCreateFolder: createFolderInContext,
-                    onRenameFolder: renameFolder,
-                    onMoveFolder: moveFolderTo,
-                    onDeleteFolder: deleteFolder,
-                  }
-                : {})}
-              onRestore={(id) => ws.restore(id)}
-            />
+            {projects !== undefined &&
+            activeProjectId !== undefined &&
+            onSwitchProject &&
+            onCreateProject ? (
+              // Desktop: the project tree. The active project's expanded body is the full notes view
+              // (folder/note tree + all affordances); a non-active project shows an "Open" affordance.
+              <ProjectTree
+                projects={projects}
+                activeId={activeProjectId}
+                onSwitch={onSwitchProject}
+                onCreate={onCreateProject}
+                {...(onUpdateProject ? { onUpdate: onUpdateProject } : {})}
+                activeNotesView={noteListView}
+              />
+            ) : (
+              // Web (single vault, no registry): the notes view stands on its own.
+              noteListView
+            )}
           </aside>
         )}
 

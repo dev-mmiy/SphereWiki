@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react"
  * here) plus `children` (nested nodes). `path` is the node's full "/"-joined path — the folder a new
  * child of this node is created in. A node with children but no `note` is a plain folder container.
  */
-interface TreeNode {
+export interface TreeNode {
   readonly name: string
   readonly path: string
   note?: NoteMeta
@@ -19,7 +19,11 @@ interface TreeNode {
  * and its same-named child folder merge into one expandable node; each explicit (possibly-empty)
  * FOLDER path also gets a node (a container with no `note`). Segments are NFC-normalized so a child's
  * path segment matches its parent note's stem even across macOS NFD/NFC. */
-function buildTree(notes: readonly NoteMeta[], folders: readonly string[]): TreeNode {
+/**
+ * Build the outliner tree (exported so the sidebar's project tree can reuse the same nesting logic
+ * for each project's folder/note subtree — one tree convention everywhere).
+ */
+export function buildTree(notes: readonly NoteMeta[], folders: readonly string[]): TreeNode {
   const root: TreeNode = { name: "", path: "", children: new Map() }
   const ensureNode = (segments: readonly string[]): TreeNode => {
     let node = root

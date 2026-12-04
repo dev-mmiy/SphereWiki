@@ -6,6 +6,7 @@
 export { appTitle } from "./app-info"
 export { localAuth, WORKSPACE_ID } from "./auth-local"
 export { NoteWorkspace } from "./editor/NoteWorkspace"
+export { ProjectTree, type ProjectTreeProps } from "./editor/project-tree"
 export {
   SEED,
   type UseVaultWorkspaceOptions,

@@ -1,6 +1,7 @@
-// The project (= workspace) shape the editor UI needs — the ProjectSwitcher renders projects and
-// reports type/include edits. The REGISTRY persistence (loading/saving projects.json via the Tauri
-// `invoke` bridge, normalization) stays in the app that owns the platform, and imports these types.
+// The project (= workspace) shape the editor UI needs — the project surface (the `ProjectTree` in the
+// left sidebar) renders projects and reports type/include edits. The REGISTRY persistence
+// (loading/saving projects.json via the Tauri `invoke` bridge, normalization) stays in the app that
+// owns the platform, and imports these types.
 
 /** A workspace's role in the org model (AD-7). `project` = an isolated per-engagement information
  * space; `shared` = org-common knowledge a project can pull into its RAG scope read-only. A string
@@ -20,3 +21,7 @@ export interface Project {
    * workspace (a source, not a consumer). */
   readonly ragIncludes: readonly string[]
 }
+
+/** A partial update the project surface reports (mark `shared`, or change the RAG scope) — the shape
+ * the host persists. Shared by the switcher and the new project tree. */
+export type ProjectUpdatePatch = Partial<Pick<Project, "type" | "ragIncludes">>
