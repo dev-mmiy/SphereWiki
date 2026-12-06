@@ -71,10 +71,12 @@ export function NoteList({
   canEdit = true,
 }: {
   notes: readonly NoteMeta[]
-  activeId: NoteId
+  /** The open note, highlighted in the tree; `null` when nothing is open (a read-only peek). */
+  activeId: NoteId | null
   onSelect: (id: NoteId) => void
-  /** Create a new note in the current context (the selected folder / active note's folder / root). */
-  onCreate: () => void
+  /** Create a new note in the current context (the selected folder / active note's folder / root).
+   * Omitted for a read-only peek of a non-active project, which hides the "New note" button. */
+  onCreate?: () => void
   canCreate?: boolean
   /** Tombstoned notes still recoverable (the "trash"). */
   deleted?: readonly NoteMeta[]
@@ -298,17 +300,23 @@ export function NoteList({
     <nav>
       {/* Creation is top-level + context-aware — both act UNDER the current selection (inside the
           selected folder, or under the active note, else at root): "New folder" makes a container,
-          "New note" a document. No per-node ＋ clutters the tree. */}
-      <div className="new-buttons">
-        {onCreateFolder && (
-          <button type="button" onClick={onCreateFolder} disabled={!canCreate}>
-            New folder
-          </button>
-        )}
-        <button type="button" onClick={onCreate} disabled={!canCreate}>
-          New note
-        </button>
-      </div>
+          "New note" a document. No per-node ＋ clutters the tree. The container itself is omitted
+          when NO creation handler is supplied — a read-only peek of a NON-active project's notes
+          passes none, so it shows the tree alone (no empty box, no way to mutate it). */}
+      {(onCreateFolder || onCreate) && (
+        <div className="new-buttons">
+          {onCreateFolder && (
+            <button type="button" onClick={onCreateFolder} disabled={!canCreate}>
+              New folder
+            </button>
+          )}
+          {onCreate && (
+            <button type="button" onClick={onCreate} disabled={!canCreate}>
+              New note
+            </button>
+          )}
+        </div>
+      )}
       {[...buildTree(notes, folders).children.values()]
         .sort((a, b) => (a.name < b.name ? -1 : 1))
         .map(renderNode)}

@@ -4,7 +4,7 @@ import {
   reindexWorkspace,
   type VectorIndex,
 } from "@spherewiki/ai"
-import { asWorkspaceId, type Vault } from "@spherewiki/shared"
+import { asWorkspaceId, type NoteMeta, type Vault } from "@spherewiki/shared"
 import { createTauriVectorIndex } from "./index/duckdb-vector"
 import { createDiskStorage, type SyncStorage } from "./state/disk-storage"
 import { createTauriVault, type Invoke } from "./vault/tauri-vault"
@@ -71,6 +71,20 @@ export async function createDesktopBackend(
         () => undefined,
       ),
   }
+}
+
+/**
+ * Load a project's notes for the read-only peek in the sidebar — a lightweight, READ-ONLY vault
+ * (its folder/note list), with NO index or embedder, so opening several projects' trees at once
+ * costs only a directory walk each, never a full DuckDB + embedding pipeline.
+ */
+export async function loadProjectNotes(
+  projectId: string,
+  invoke?: Invoke,
+): Promise<readonly NoteMeta[]> {
+  const bridge = invoke ?? (await import("@tauri-apps/api/core")).invoke
+  const handle = await createTauriVault(projectId, [], bridge, { readOnly: true })
+  return handle.vault.list()
 }
 
 /**
