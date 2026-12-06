@@ -377,6 +377,48 @@ input[type="radio"] {
 .project-node-open:hover {
   color: var(--accent);
 }
+/* A non-active project's peek is still loading its note list. It now nests inside
+ * `.project-node-body` (which owns the left padding), so it carries only vertical rhythm. */
+.project-peek-loading {
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+  font-style: italic;
+  color: var(--muted);
+}
+/* The read-only peek (a non-active project's notes, browsed without mutating them): a quiet header
+ * bar gives it visual weight (a top bar echoing the active view's buttons row) and states plainly
+ * that it is browse-only, so it reads as a real section rather than a thin, dangling sliver. */
+.project-peek {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.project-peek-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+.project-peek-head-label {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--muted);
+}
+.project-peek-head-count {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+/* An empty peek: a quiet line so a note-less project still reads as a section, not a gap. */
+.project-peek-empty {
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+  font-style: italic;
+  color: var(--muted);
+}
 /* The per-node action buttons (rename / delete / done). */
 .project-action {
   border: 1px solid var(--border);

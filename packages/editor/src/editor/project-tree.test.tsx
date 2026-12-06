@@ -293,3 +293,165 @@ describe("ProjectTree — per-node rename / delete", () => {
     expect(onDelete).toHaveBeenCalledWith("acme")
   })
 })
+
+describe("ProjectTree — read-only peek for non-active projects", () => {
+  it("shows a read-only peek (not the Open affordance) when loadProjectNotes is supplied", async () => {
+    const loadProjectNotes = vi
+      .fn()
+      .mockResolvedValue([{ id: "n1", title: "Note 1", name: "n1.md", path: "" }])
+    const onOpenNote = vi.fn()
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={onOpenNote}
+      />,
+    )
+    // Expand Beta: its peek loads, not the "Open" affordance.
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    // The peek shows a note row (not the "Open" button).
+    expect(
+      screen.queryByRole("button", { name: "Open this project to browse its notes" }),
+    ).toBeNull()
+    await screen.findByText("Note 1")
+    expect(loadProjectNotes).toHaveBeenCalledWith("b")
+  })
+
+  it("clicking a note in a non-active project's peek calls onOpenNote with the project and note id", async () => {
+    const loadProjectNotes = vi
+      .fn()
+      .mockResolvedValue([{ id: "n2", title: "Note 2", name: "n2.md", path: "" }])
+    const onOpenNote = vi.fn()
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={onOpenNote}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    await vi.waitFor(() => expect(screen.getByText("Note 2")).toBeTruthy())
+    fireEvent.click(screen.getByText("Note 2"))
+    expect(onOpenNote).toHaveBeenCalledWith("b", "n2")
+  })
+
+  it("the peek is browse-only: no create / rename / move / delete affordances", async () => {
+    const loadProjectNotes = vi
+      .fn()
+      .mockResolvedValue([{ id: "n3", title: "Note 3", name: "n3.md", path: "" }])
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={noop}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    await vi.waitFor(() => expect(screen.getByText("Note 3")).toBeTruthy())
+    // No "New note" button inside the peek (onCreate is not passed to the peek's NoteList).
+    expect(screen.queryByRole("button", { name: /new note/i })).toBeNull()
+    // No rename / move / delete buttons (no mutation handlers).
+    expect(screen.queryByRole("button", { name: /rename/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: /move/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: /delete/i })).toBeNull()
+  })
+
+  it("nests the peek under the project's body and shows EVERY note (not a thin flat list)", async () => {
+    // A parent note with a child (folder-note convention): the child's `path` ends in the parent's
+    // `name`, so the child nests under the parent. The peek must render BOTH, nested under the
+    // project's body container — not flush-left at the row level (the "thin" / "missing notes" feel).
+    const loadProjectNotes = vi.fn().mockResolvedValue([
+      { id: "p1", title: "Parent", name: "parent.md", path: "" },
+      { id: "c1", title: "Child", name: "child.md", path: "parent" },
+    ])
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={noop}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    // Both the parent AND its nested child render in the peek.
+    await screen.findByText("Parent")
+    expect(screen.getByText("Child")).toBeTruthy()
+    // The peek is nested inside the project's body container (left-padded under the row).
+    const parentText = screen.getByText("Parent")
+    expect(parentText.closest(".project-node-body")).toBeTruthy()
+  })
+
+  it("frames the peek with a read-only header showing the note count", async () => {
+    const loadProjectNotes = vi.fn().mockResolvedValue([
+      { id: "n1", title: "Note 1", name: "n1.md", path: "" },
+      { id: "n2", title: "Note 2", name: "n2.md", path: "" },
+    ])
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={noop}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    // The peek carries a "Read-only" header (a visual anchor) and the live note count.
+    await screen.findByText("Note 1")
+    expect(screen.getByText("Read-only")).toBeTruthy()
+    expect(screen.getByText("2 notes")).toBeTruthy()
+  })
+
+  it("shows an empty-state line for a note-less project (not a thin gap)", async () => {
+    const loadProjectNotes = vi.fn().mockResolvedValue([])
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={noop}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    // An empty vault still reads as a section: the header + a "No notes yet" line.
+    await screen.findByText("No notes yet")
+    expect(screen.getByText("0 notes")).toBeTruthy()
+  })
+
+  it("falls back to the Open affordance when loadProjectNotes is not supplied (web single-vault)", () => {
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+      />,
+    )
+    // Expand Beta: no loadProjectNotes → the "Open" affordance, not a peek.
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    expect(
+      screen.getByRole("button", { name: "Open this project to browse its notes" }),
+    ).toBeTruthy()
+  })
+})

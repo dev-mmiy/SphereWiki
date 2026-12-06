@@ -165,15 +165,38 @@ project opens, the others collapse) that was **not** persisted — so switching 
 the tree, because `App` keys `NoteWorkspace` by the active id) snapped every *non-active* node back to
 its collapsed default, and a project the user had left open **closed** on the way out.
 
-**Fix:** a node that is *active* now **records its open/closed decision** into `CollapseStore` (an
-effect in `ProjectNode`), so a switch remounts from the *stored* decision rather than the default — a
-project the user left open **stays open**, and **several projects stay expanded at once**. A never-touched
-non-active node still defaults to collapsed (so the list is not one giant blob); only the active
-project's state is auto-recorded, a deliberate toggle on any node is always recorded, and a stored
-"closed" still wins over the default even for the active project.
+**Fix (collapse persistence):** a node that is *active* now **records its open/closed decision** into
+`CollapseStore` (an effect in `ProjectNode`), so a switch remounts from the *stored* decision rather
+than the default — a project the user left open **stays open**, and **several projects stay expanded
+at once**. A never-touched non-active node still defaults to collapsed (so the list is not one giant
+blob); only the active project's state is auto-recorded, a deliberate toggle on any node is always
+recorded, and a stored "closed" still wins over the default even for the active project.
 
-This is the user's "expand a project's children and keep it open when I switch" intent at the
-smallest scope: it preserves the **node's collapse state** (the chevron stays open). The non-active
-node's *body* is still the "Open this project to browse its notes" affordance — rendering every
-non-active project's **note list** (a read-only peek, no switch) is the larger Phase-3-class option
-(per-project vault loading) and is **not** part of this refinement.
+**Read-only peek (implemented, Phase 1).** When a *non-active* project is expanded and the host
+supplies a `loadProjectNotes` + `onOpenNote`, its body is a **read-only peek** of that project's own
+note tree — not the "Open this project to browse its notes" affordance. The peek:
+
+- loads the project's notes via a **lightweight, read-only vault** (`createTauriVault(id, [], invoke, { readOnly: true })`),
+  with **no index or embedder** — so opening several projects' trees at once costs only a directory
+  walk each, never a full DuckDB + embedding pipeline;
+- renders a handler-less `NoteList` (no `onCreate`/`onRename`/`onMove`/`onDelete`/`onCreateFolder`
+  …) with `activeId={null}` — a **browse-only** tree where the "New note" button is hidden and no
+  mutation affordances appear;
+- responds to a note click by calling `onOpenNote(projectId, noteId)`, which the host implements as
+  `switchProject(projectId)` (the workspace then opens the project's current note; the user can
+  navigate from there);
+- **reads thick, not thin:** the peek is wrapped in the same `.project-node-body` container as the
+  active notes view (so it nests with the same left indent + gap) and is framed by a **read-only
+  header bar** (`👁 Read-only · N notes`) — a top bar echoing the active view's buttons row. An
+  empty-state line ("No notes yet") keeps a note-less project from reading as a dangling sliver. The
+  list itself stays handler-less: the header is purely visual, not a mutation path;
+- falls back to the "Open this project to browse its notes" affordance when `loadProjectNotes` is not
+  supplied (e.g. the web single-vault path, where there is only one project).
+
+`NoteList` was made peek-safe: `activeId` is `NoteId | null` (null = no active highlight), and
+`onCreate` is optional (omitted → "New note" button hidden). The peek loads on mount and stays
+mounted while the node is open, so several projects' trees can show simultaneously.
+
+This is the user's "expand a project's children and keep it open when I switch" intent at full
+fidelity: the **chevron stays open** (collapse persistence) and the **note list stays visible**
+(read-only peek), so a non-active project is a live browse surface, not a collapsed stub.

@@ -6,6 +6,7 @@ import {
   can,
   type DiffChunk,
   type NoteId,
+  type NoteMeta,
   normalizeFolder,
   roleFor,
   type Vault,
@@ -81,6 +82,8 @@ export function NoteWorkspace({
   onSwitchProject,
   onCreateProject,
   onUpdateProject,
+  loadProjectNotes,
+  onOpenNote,
   registryPersistence = connectRegistryPersistence,
 }: {
   auth?: AuthProvider
@@ -100,6 +103,11 @@ export function NoteWorkspace({
   onSwitchProject?: (id: string) => void
   onCreateProject?: (name: string) => void
   onUpdateProject?: (id: string, patch: Partial<Pick<Project, "type" | "ragIncludes">>) => void
+  /** Load a NON-active project's note tree for its read-only peek (the host's read-only vault; native
+   * shell only — omitted in the browser, so a non-active node falls back to an "Open" affordance). */
+  loadProjectNotes?: (projectId: string) => Promise<readonly NoteMeta[]>
+  /** Clicking a note in a non-active peek switches to that project and opens it. */
+  onOpenNote?: (projectId: string, noteId: NoteId) => void
   /** The note-registry local-persistence seam. Swappable so a test can assert the IndexedDB room is
    * namespaced by the active project (project isolation); defaults to the real IndexedDB store. */
   registryPersistence?: ConnectRegistryPersistence
@@ -462,13 +470,15 @@ export function NoteWorkspace({
             onSwitchProject &&
             onCreateProject ? (
               // Desktop: the project tree. The active project's expanded body is the full notes view
-              // (folder/note tree + all affordances); a non-active project shows an "Open" affordance.
+              // (folder/note tree + all affordances); a non-active project's is a read-only peek of its
+              // own notes (browse-only, click a note to switch in).
               <ProjectTree
                 projects={projects}
                 activeId={activeProjectId}
                 onSwitch={onSwitchProject}
                 onCreate={onCreateProject}
                 {...(onUpdateProject ? { onUpdate: onUpdateProject } : {})}
+                {...(loadProjectNotes ? { loadProjectNotes, onOpenNote } : {})}
                 activeNotesView={noteListView}
               />
             ) : (

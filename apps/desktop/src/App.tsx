@@ -1,5 +1,5 @@
 import { NoteWorkspace, SEED } from "@spherewiki/editor"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   createDesktopBackend,
   type DesktopBackend,
@@ -208,6 +208,23 @@ export function App() {
     void saveProjects(invokeRef.current, { projects: next, activeId })
   }
 
+  // Load a NON-active project's note tree for the peek — a cheap, READ-ONLY vault (its folders + notes),
+  // no index/embedder, so opening several projects' trees at once costs only a directory walk each.
+  // Stable (no deps: the Tauri `invoke` lives in a ref), so a peek's fetch effect doesn't re-run every
+  // render. A read-only vault means the peek can browse but never mutate (mutation is gated on the
+  // active project's full `NoteList`, which the peek never renders).
+  const loadProjectNotes = useCallback(async (id: string) => {
+    const invoke = invokeRef.current
+    if (invoke === null) return []
+    const { createTauriVault } = await import("./vault/tauri-vault")
+    return (await createTauriVault(id, [], invoke, { readOnly: true })).vault.list()
+  }, [])
+
+  // Clicking a note in a NON-active project's peek switches to that project; its backend then rebuilds
+  // and the workspace opens (its current note). The clicked project is never the active one (the peek
+  // only renders for non-active projects), so `switchProject` always applies.
+  const openPeekNote = (projectId: string): void => switchProject(projectId)
+
   // Native: hold the loading screen until the ACTIVE project's backend is the one we're about to
   // mount. `backend === undefined` covers first hydration; `backendId !== activeId` covers the
   // switch window (activeId already flipped, backend still the previous project's) — so we never
@@ -239,6 +256,9 @@ export function App() {
             onSwitchProject: switchProject,
             onCreateProject: createProject,
             onUpdateProject: updateProject,
+            // A non-active project's peek loads its read-only note tree; clicking a note switches in.
+            loadProjectNotes,
+            onOpenNote: openPeekNote,
           }
         : {})}
     />

@@ -1,7 +1,9 @@
+import type { NoteId, NoteMeta } from "@spherewiki/shared"
 import type { ReactNode } from "react"
 import { useEffect, useState } from "react"
 import type { Project, ProjectUpdatePatch } from "../projects/types"
 import { createCollapseStore } from "./collapse-store"
+import { NoteList } from "./note-list"
 import { ProjectSettings } from "./project-switcher"
 
 /**
@@ -22,9 +24,13 @@ import { ProjectSettings } from "./project-switcher"
  *   owns the registry + the data, injected via props.
  * - The ACTIVE project's body is a full `NoteList` (folders + notes + all affordances), slotted in as
  *   `activeNotesView` so the heavy note-tree logic stays in `NoteWorkspace` and is not duplicated. A
- *   NON-active project shows a one-line "Open" affordance instead (its backend is rebuilt on switch, so
- *   it has no loaded notes until it is active — a documented Phase-1 limitation; a per-project read-only
- *   peek is a follow-up).
+ *   NON-active project that is expanded shows a **read-only peek** of its own notes instead: on expand
+ *   it asks the host for that project's notes (`loadProjectNotes`) and renders a handler-less `NoteList`
+ *   — a browse-only tree with no create/rename/move/delete affordances (those are gated on the
+ *   handlers, which a peek passes none). Clicking a note in a peek switches to that project and opens
+ *   it (`onOpenNote`). So several projects stay open at once, each with its own tree. When the host
+ *   supplies no `loadProjectNotes` (e.g. the single-vault web client, which renders no tree at all), a
+ *   non-active node falls back to a one-line "Open" affordance.
  * - A node's ⋯ menu reuses `ProjectSettings` (mark `shared` / pick the RAG scope) plus optional
  *   rename / delete when the host persists them.
  */
@@ -42,6 +48,10 @@ export interface ProjectTreeProps {
   readonly onRename?: (id: string, name: string) => void
   /** Delete a project (host-persisted; optional). */
   readonly onDelete?: (id: string) => void
+  /** Load a NON-active project's notes for its read-only peek. Omitted → the "Open" affordance. */
+  readonly loadProjectNotes?: (projectId: string) => Promise<readonly NoteMeta[]>
+  /** Clicking a note in a non-active peek switches to that project and opens it. */
+  readonly onOpenNote?: (projectId: string, noteId: NoteId) => void
   /** The active project's notes view (a full `NoteList`), slotted into the active node's body. */
   readonly activeNotesView?: ReactNode
   /** Persisted collapse-state key (one store, shared by both clients). */
@@ -56,6 +66,8 @@ export function ProjectTree({
   onUpdate,
   onRename,
   onDelete,
+  loadProjectNotes,
+  onOpenNote,
   activeNotesView,
   collapseKey = "spherewiki:collapse",
 }: ProjectTreeProps): ReactNode {
@@ -80,6 +92,8 @@ export function ProjectTree({
             onUpdate={onUpdate}
             onRename={onRename}
             onDelete={onDelete}
+            loadProjectNotes={loadProjectNotes}
+            onOpenNote={onOpenNote}
           />
         ))}
       </ol>
@@ -100,6 +114,8 @@ function ProjectNode({
   onUpdate,
   onRename,
   onDelete,
+  loadProjectNotes,
+  onOpenNote,
 }: {
   readonly project: Project
   readonly projects: readonly Project[]
@@ -110,6 +126,10 @@ function ProjectNode({
   readonly onUpdate?: (id: string, patch: ProjectUpdatePatch) => void
   readonly onRename?: (id: string, name: string) => void
   readonly onDelete?: (id: string) => void
+  /** Load a non-active project's notes for its read-only peek. Omitted → the "Open" affordance. */
+  readonly loadProjectNotes?: (projectId: string) => Promise<readonly NoteMeta[]>
+  /** Click a note in a peek → switch to that project and open it. */
+  readonly onOpenNote?: (projectId: string, noteId: NoteId) => void
 }): ReactNode {
   // A never-toggled node falls back to its default: the active project opens, the others collapse.
   // The decision lives in LOCAL state (so a toggle re-renders) and is mirrored into the persisted
@@ -147,6 +167,12 @@ function ProjectNode({
   }
 
   const hasMenu = onUpdate !== undefined || onRename !== undefined || onDelete !== undefined
+
+  // A NON-active project that is expanded renders a read-only peek of its own notes instead of the
+  // "Open to browse" affordance — but only when the host supplies BOTH a note loader and a note-open
+  // handler. The peek loads on expand and stays mounted while the node is open, so several projects'
+  // trees show at once. Without them (e.g. the web fallback) the node shows the "Open" affordance.
+  const showPeek = !isActive && loadProjectNotes !== undefined && onOpenNote !== undefined
 
   return (
     <li className="project-node" data-active={isActive}>
@@ -190,12 +216,25 @@ function ProjectNode({
       </div>
 
       {open &&
-        (body === undefined ? (
+        (body !== undefined ? (
+          <div className="project-node-body">{body}</div>
+        ) : showPeek ? (
+          // Wrap the peek in the same `.project-node-body` container as the active notes view, so a
+          // non-active project's notes NEST under its row (left-padded, one level in) exactly like the
+          // active one — otherwise they render flush-left at the row level and read as a flat, "thin"
+          // list that the eye doesn't bind to the project above it.
+          <div className="project-node-body">
+            <ProjectPeek
+              key={project.id}
+              projectId={project.id}
+              loadNotes={loadProjectNotes as (p: string) => Promise<readonly NoteMeta[]>}
+              onOpenNote={onOpenNote as (p: string, n: NoteId) => void}
+            />
+          </div>
+        ) : (
           <button type="button" className="project-node-open" onClick={select}>
             Open this project to browse its notes
           </button>
-        ) : (
-          <div className="project-node-body">{body}</div>
         ))}
 
       {hasMenu && menuOpen && (
@@ -212,6 +251,64 @@ function ProjectNode({
         </section>
       )}
     </li>
+  )
+}
+
+/**
+ * A NON-active project's read-only peek: on mount it asks the host for that project's notes and
+ * renders them in a handler-less `NoteList` (folders + notes, browse-only — no create / rename /
+ * move / delete, because none of those handlers is supplied). Clicking a note switches to that
+ * project and opens it (`onOpenNote`). It unmounts when the node collapses (the parent only renders
+ * it while open), so a closed project never keeps a loaded view. `key={projectId}` (set by the
+ * parent) remounts on a switch, which re-fetches the now-active project's own tree.
+ */
+function ProjectPeek(props: {
+  readonly projectId: string
+  readonly loadNotes: (projectId: string) => Promise<readonly NoteMeta[]>
+  readonly onOpenNote: (projectId: string, noteId: NoteId) => void
+}): ReactNode {
+  const { projectId, loadNotes, onOpenNote } = props
+  const [notes, setNotes] = useState<readonly NoteMeta[] | null>(null)
+
+  // Load this project's notes once on mount (it just expanded). A fresh fetch on remount keeps it
+  // current after a switch without a poll; an empty vault is a real, shown result (not "loading").
+  useEffect(() => {
+    let alive = true
+    void loadNotes(projectId).then((result) => {
+      if (alive) setNotes(result)
+    })
+    return () => {
+      alive = false
+    }
+  }, [projectId, loadNotes])
+
+  if (notes === null) {
+    return <p className="project-peek-loading">Loading notes…</p>
+  }
+  // A read-only header anchors the peek visually (a top bar like the active view's buttons row) and
+  // says plainly what it is — a BROWSE of another project, not the one being edited. The count keeps
+  // an empty vault from reading as a thin, dangling sliver. The list itself stays handler-less:
+  // browse-only, no create / rename / move / delete.
+  const count = notes.length
+  return (
+    <div className="project-peek">
+      <div className="project-peek-head">
+        <span aria-hidden="true">👁</span>
+        <span className="project-peek-head-label">Read-only</span>
+        <span className="project-peek-head-count">
+          {count} {count === 1 ? "note" : "notes"}
+        </span>
+      </div>
+      {count === 0 ? (
+        <p className="project-peek-empty">No notes yet</p>
+      ) : (
+        <NoteList
+          notes={notes}
+          activeId={null}
+          onSelect={(noteId) => onOpenNote(projectId, noteId)}
+        />
+      )}
+    </div>
   )
 }
 
