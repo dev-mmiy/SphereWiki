@@ -200,3 +200,17 @@ mounted while the node is open, so several projects' trees can show simultaneous
 This is the user's "expand a project's children and keep it open when I switch" intent at full
 fidelity: the **chevron stays open** (collapse persistence) and the **note list stays visible**
 (read-only peek), so a non-active project is a live browse surface, not a collapsed stub.
+
+**Diagnosis — "clicking a project collapses the other open peek" (resolved, no logic defect).** A
+report that, with two projects open, clicking *Default* closed the *Knowledge* peek was traced to a
+**stale HMR build**, not the collapse logic. A `ProjectTree`/`CollapseStore` trace plus a faithful
+`key={activeId}` remounting harness confirm the sibling-survival property holds: a node's open
+decision is written to `CollapseStore` *synchronously* (`select()` and the active-node effect),
+which runs *before* the `NoteWorkspace` (keyed by the active id) remounts and re-seeds every node
+from storage — so a peek that was open stays open after the switch. The live dev log showed a
+`synchronous` `createTauriVault(id, [], invoke, { readOnly: true }).vault.list` `TypeError`: a
+`Promise<FileBackedVault>` accessed as `.vault` in a pre-reload build (the *current*
+`loadProjectNotes` is correctly `await`ed). Three regression guards were added to
+`project-tree.test.tsx` (`keeps BOTH projects open across a switch`; `does not collapse a peek when
+you click the already-active project's name`; `keeps a sibling peek open across a real
+key-remounting switch`) so any future regression is caught.
