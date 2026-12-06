@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react"
+import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import type { Project } from "../projects/types"
 import { ProjectTree } from "./project-tree"
@@ -436,6 +437,129 @@ describe("ProjectTree — read-only peek for non-active projects", () => {
     // An empty vault still reads as a section: the header + a "No notes yet" line.
     await screen.findByText("No notes yet")
     expect(screen.getByText("0 notes")).toBeTruthy()
+  })
+
+  it("keeps BOTH projects open across a switch (a peek does not collapse when you select the other)", async () => {
+    // The reported bug: with two projects open at once (one active, one peek), selecting the active
+    // one (which remounts the workspace by key) collapsed the *other* project's peek.
+    const key = "spherewiki:collapse:test-both-open"
+    const loadProjectNotes = vi
+      .fn()
+      .mockImplementation((id: string) =>
+        Promise.resolve(
+          id === "a"
+            ? [{ id: "na", title: "Alpha note", name: "na.md", path: "" }]
+            : [{ id: "nb", title: "Beta note", name: "nb.md", path: "" }],
+        ),
+      )
+    const onOpenNote = vi.fn()
+    const projects = [proj("a", "Alpha"), proj("b", "Beta")]
+
+    // Start with "Alpha" active and open; expand "Beta" so both are open at once.
+    const { unmount } = render(
+      <ProjectTree
+        projects={projects}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={onOpenNote}
+        collapseKey={key}
+      />,
+    )
+    // Alpha is active: its body is the slotted active notes view (not a loaded peek).
+    expect(screen.getByTestId("active-notes")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    await screen.findByText("Beta note") // Beta's peek open — both open at once
+
+    // Selecting a project switches the active id, which remounts the workspace by key. Simulate the
+    // switch to "Beta" (remount with activeId="b"); "Alpha" must stay open as a peek.
+    unmount()
+    render(
+      <ProjectTree
+        projects={projects}
+        activeId="b"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={onOpenNote}
+        collapseKey={key}
+      />,
+    )
+    // Beta is now active: its body is the slotted active notes view.
+    expect(screen.getByTestId("active-notes")).toBeTruthy()
+    // Alpha's peek survived the switch — it was open and must not collapse.
+    await screen.findByText("Alpha note")
+  })
+
+  it("does not collapse a peek when you click the already-active project's name", async () => {
+    // The reported bug: with two projects open, clicking the ACTIVE project's name (a switch to the
+    // same id — the app still re-renders) must not collapse the OTHER project's open peek.
+    const key = "spherewiki:collapse:test-click-active"
+    const loadProjectNotes = vi.fn().mockResolvedValue([
+      { id: "n1", title: "Note 1", name: "n1.md", path: "" },
+      { id: "n2", title: "Note 2", name: "n2.md", path: "" },
+    ])
+    render(
+      <ProjectTree
+        projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+        activeId="a"
+        onSwitch={noop}
+        onCreate={noop}
+        activeNotesView={activeNotes}
+        loadProjectNotes={loadProjectNotes}
+        onOpenNote={noop}
+        collapseKey={key}
+      />,
+    )
+    // Expand Beta (a peek); both open.
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    await screen.findByText("Note 1")
+    // Click the ACTIVE project's name (a switch to the same id).
+    fireEvent.click(screen.getByRole("button", { name: "Alpha" }))
+    // Beta's peek must still be open.
+    expect(screen.getByText("Note 1")).toBeTruthy()
+  })
+
+  it("keeps a sibling peek open across a real key-remounting switch (faithful App wiring)", async () => {
+    // Faithful to the App: a parent holds `activeId` and renders the tree keyed by it, so a project
+    // switch remounts the whole tree — the exact scenario that (the user reported) collapsed a sibling
+    // peek. The fix must keep the OTHER project open through that remount.
+    const key = "spherewiki:collapse:test-real-switch"
+    const loadProjectNotes = vi
+      .fn()
+      .mockImplementation((id: string) =>
+        Promise.resolve(
+          id === "a"
+            ? [{ id: "na", title: "Alpha note", name: "na.md", path: "" }]
+            : [{ id: "nb", title: "Beta note", name: "nb.md", path: "" }],
+        ),
+      )
+    const Harness = () => {
+      const [activeId, setActiveId] = useState("a")
+      return (
+        <ProjectTree
+          key={activeId}
+          projects={[proj("a", "Alpha"), proj("b", "Beta")]}
+          activeId={activeId}
+          onSwitch={setActiveId}
+          onCreate={noop}
+          activeNotesView={activeNotes}
+          loadProjectNotes={loadProjectNotes}
+          onOpenNote={noop}
+          collapseKey={key}
+        />
+      )
+    }
+    render(<Harness />)
+    // Alpha is active; expand Beta so both are open at once.
+    fireEvent.click(screen.getByRole("button", { name: "Expand Beta" }))
+    await screen.findByText("Beta note")
+    // Click Beta's NAME: a real switch (key remount). Alpha's peek must survive.
+    fireEvent.click(screen.getByRole("button", { name: "Beta" }))
+    await screen.findByText("Alpha note")
   })
 
   it("falls back to the Open affordance when loadProjectNotes is not supplied (web single-vault)", () => {
